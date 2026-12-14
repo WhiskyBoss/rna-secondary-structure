@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RNA 二級結構折疊 RNA Secondary Structure</title>
+<style>
+:root{--bg:#0b1020;--card:#151c33;--card2:#1b2442;--ink:#eef1ff;--mut:#9aa7cc;--acc:#ffb454;--acc2:#57d9a3;--acc3:#6cb8ff;--line:#2a3560}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC",sans-serif;background:radial-gradient(900px 500px at 80% -10%,#24306b,var(--bg));color:var(--ink)}
+header{padding:28px 18px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,40px)}h1 .en{color:var(--acc);font-size:.55em;display:block;letter-spacing:.04em}
+.sub{color:var(--mut);line-height:1.6;max-width:760px}
+main{max-width:1080px;margin:auto;padding:14px 18px 30px;display:grid;grid-template-columns:1fr;gap:16px}
+@media(min-width:860px){main{grid-template-columns:360px 1fr}}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.card h2{margin:0 0 10px;font-size:17px}label{display:block;color:var(--mut);font-size:13px;margin:12px 0 5px}
+textarea,select{width:100%;background:#0d1430;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:15px;font-family:ui-monospace,Menlo,monospace}
+textarea{letter-spacing:.12em;text-transform:uppercase;resize:vertical}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row>*{flex:1}
+button{background:var(--acc);color:#241300;border:0;border-radius:10px;padding:11px 14px;font-weight:700;cursor:pointer;font-size:15px}
+button.ghost{background:#0d1430;color:var(--ink);border:1px solid var(--line);font-weight:600}
+button:active{transform:translateY(1px)}
+.check{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px;margin-top:12px}.check input{width:18px;height:18px;accent-color:var(--acc2)}
+canvas{width:100%;height:auto;display:block;background:#0d1430;border:1px solid var(--line);border-radius:12px}
+.mono{font-family:ui-monospace,Menlo,monospace;word-break:break-all;line-height:1.7}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:12px 0}
+.stat{background:#0d1430;border:1px solid var(--line);border-radius:12px;padding:10px}.stat b{display:block;font-size:20px;color:var(--acc2)}.stat span{color:var(--mut);font-size:12px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--mut);font-size:13px;margin-top:8px}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.note{color:var(--mut);font-size:13px;line-height:1.65}.err{color:#ff8f8f;min-height:20px;font-size:14px}
+.seqview{font-family:ui-monospace,Menlo,monospace;font-size:clamp(13px,2.6vw,18px);letter-spacing:.18em;word-break:break-all;line-height:2}
+.seqview .p{color:var(--acc);font-weight:700}.seqview .u{color:var(--mut)}
+footer{max-width:1080px;margin:auto;padding:0 18px 34px;color:var(--mut);font-size:13px;line-height:1.7}
+details{margin-top:10px}summary{cursor:pointer;color:var(--acc3)}
+</style>
+</head>
+<body>
+<header>
+<h1>RNA 二級結構折疊<span class="en">RNA SECONDARY STRUCTURE · NUSSINOV / ZUKER DP</span></h1>
+<p class="sub">以動態規劃在所有合法的鹼基配對中搜尋最低自由能（簡化能量模型）的二級結構：O(n³) 遞迴填表，再回溯（traceback）重建最佳配對，並繪製弧線圖與 DP 能量矩陣熱圖。</p>
+</header>
+<main>
+<section class="card">
+<h2>序列與參數</h2>
+<label for="preset">範例序列</label>
+<select id="preset">
+<option value="hairpin">髮夾 Hairpin（GGGAAACCC）</option>
+<option value="trna">tRNA 片段風格（教學示意）</option>
+<option value="double">雙髮夾 Double hairpin</option>
+<option value="gc">GC 富集莖環</option>
+<option value="random">隨機序列（種子固定）</option>
+</select>
+<label for="seq">RNA 序列（A / U / G / C，T 會自動轉 U；上限 120 nt）</label>
+<textarea id="seq" rows="3" spellcheck="false">GGGAAACCC</textarea>
+<div class="err" id="err"></div>
+<label>最小環長度 min loop：<span id="loopVal">3</span> nt</label>
+<input type="range" id="minLoop" min="1" max="6" step="1" value="3">
+<label>GC 配對能量：<span id="gcVal">-3.0</span> kcal/mol</label>
+<input type="range" id="eGC" min="-5" max="-1" step="0.5" value="-3">
+<label>AU 配對能量：<span id="auVal">-2.0</span> kcal/mol</label>
+<input type="range" id="eAU" min="-4" max="-0.5" step="0.5" value="-2">
+<label>GU 搖擺配對能量：<span id="guVal">-1.0</span> kcal/mol</label>
+<input type="range" id="eGU" min="-3" max="-0.5" step="0.5" value="-1">
+<label class="check"><input type="checkbox" id="allowGU" checked>允許 GU 搖擺配對（wobble）</label>
+<label class="check"><input type="checkbox" id="stacking" checked>堆疊加成 stacking bonus（相鄰配對額外 −0.8）</label>
+<div class="row" style="margin-top:16px">
+<button id="foldBtn">折疊 Fold</button>
+<button id="shuffleBtn" class="ghost">隨機序列</button>
+</div>
+<details>
+<summary>演算法說明</summary>
+<p class="note">DP[i][j] = 子序列 i..j 的最小能量。遞迴：DP[i][j] = min( DP[i+1][j]（i 不配對）, min over k（i 與 k 配對：E(i,k) + DP[i+1][k−1] + DP[k+1][j]） )。這是 Nussinov 框架加上 Zuker 風格的配對能量；堆疊加成在回溯時以相鄰內側配對判定並計入總能量顯示（教學簡化，非完整 Turner 最近鄰參數）。假結（pseudoknot）不在此模型內——DP 本質上只產生巢狀結構。</p>
+</details>
+</section>
+<section class="card">
+<h2>最佳結構</h2>
+<div class="stats">
+<div class="stat"><b id="stEnergy">–</b><span>估計 ΔG（kcal/mol，示意）</span></div>
+<div class="stat"><b id="stPairs">–</b><span>鹼基配對數</span></div>
+<div class="stat"><b id="stLen">–</b><span>序列長度 nt</span></div>
+<div class="stat"><b id="stGC">–</b><span>GC 含量</span></div>
+</div>
+<div class="seqview" id="seqView"></div>
+<div class="mono" id="dotBracket" aria-label="dot bracket"></div>
+<canvas id="arc" width="920" height="380"></canvas>
+<div class="legend">
+<span><span class="dot" style="background:#57d9a3"></span>GC</span>
+<span><span class="dot" style="background:#6cb8ff"></span>AU</span>
+<span><span class="dot" style="background:#ffb454"></span>GU</span>
+<span>弧線高度 ∝ 配對距離</span>
+</div>
+<h2 style="margin-top:20px">DP 能量矩陣 DP[i][j]</h2>
+<canvas id="heat" width="920" height="520"></canvas>
+<p class="note">熱圖越亮代表該子區間可達的能量越低（越穩定）。對角線附近為短區間；右上角即全序列最佳能量。配對清單：<span class="mono" id="pairList"></span></p>
+</section>
+</main>
+<footer>
+<p>免責聲明：本頁為非營利教育用途之教學模型。能量參數為簡化示意值，並非 Turner 最近鄰參數或 ViennaRNA 等專業工具的預測結果；實際 RNA 折疊受離子濃度、溫度、修飾與三級交互作用影響，不應作為實驗或醫療決策依據。</p>
+</footer>
+<script>
+"use strict";
+var PRESETS={
+ hairpin:"GGGAAACCC",
+ trna:"GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA",
+ double:"GGGAAACCCUUUGGGAAACCC",
+ gc:"GCGCGCGCUUUUGCGCGCGC",
+ random:""
+};
+function mulberry(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;var t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function randomSeq(n,seed){var r=mulberry(seed||42),b="AUGC",s="";for(var i=0;i<n;i++)s+=b[Math.floor(r()*4)];return s;}
+PRESETS.random=randomSeq(48,7);
+function normalize(seq){
+ return String(seq||"").toUpperCase().replace(/T/g,"U").replace(/[^AUGC]/g,"");
+}
+function pairType(a,b){
+ var p=a+b;
+ if(p==="GC"||p==="CG")return"GC";
+ if(p==="AU"||p==="UA")return"AU";
+ if(p==="GU"||p==="UG")return"GU";
+ return null;
+}
+function canPair(a,b,allowGU){
+ var t=pairType(a,b);
+ if(!t)return false;
+ if(t==="GU"&&allowGU===false)return false;
+ return true;
+}
+function pairEnergy(a,b,opts){
+ opts=opts||{};
+ var t=pairType(a,b);
+ if(!t)return Infinity;
+ if(t==="GU"&&opts.allowGU===false)return Infinity;
+ if(t==="GC")return opts.eGC!=null?opts.eGC:-3;
+ if(t==="AU")return opts.eAU!=null?opts.eAU:-2;
+ return opts.eGU!=null?opts.eGU:-1;
+}
+/* Nussinov/Zuker-style DP: minimize total pair energy.
+   DP[i][j] over inclusive indices. O(n^3) time, O(n^2) memory. */
+function fold(seq,opts){
+ opts=opts||{};
+ var s=normalize(seq),n=s.length;
+ var minLoop=opts.minLoop!=null?opts.minLoop:3;
+ var dp=[],i,j,k;
+ for(i=0;i<n;i++){dp.push(new Array(n).fill(0));}
+ for(var len=1;len<=n;len++){
+  for(i=0;i+len-1<n;i++){
+   j=i+len-1;
+   var best=(i+1<=j)?dp[i+1][j]:0; /* i unpaired */
+   for(k=i+minLoop+1;k<=j;k++){
+    var e=pairEnergy(s[i],s[k],opts);
+    if(!isFinite(e))continue;
+    var inner=(i+1<=k-1)?dp[i+1][k-1]:0;
+    var rest=(k+1<=j)?dp[k+1][j]:0;
+    var cand=e+inner+rest;
+    if(cand<best-1e-12)best=cand;
+   }
+   dp[i][j]=best;
+  }
+ }
+ /* Traceback: reconstruct one optimal nested structure. */
+ var pairs=[];
+ function trace(a,b){
+  while(a<b){
+   if(Math.abs(dp[a][b]-dp[a+1][b])<1e-12){a++;continue;}
+   var found=false;
+   for(var kk=a+minLoop+1;kk<=b;kk++){
+    var e=pairEnergy(s[a],s[kk],opts);
+    if(!isFinite(e))continue;
+    var inner=(a+1<=kk-1)?dp[a+1][kk-1]:0;
+    var rest=(kk+1<=b)?dp[kk+1][b]:0;
+    if(Math.abs(dp[a][b]-(e+inner+rest))<1e-12){
+     pairs.push([a,kk]);
+     trace(a+1,kk-1);
+     a=kk+1;found=true;break;
+    }
+   }
+   if(!found)a++; /* safety, should not happen */
+  }
+ }
+ if(n>1)trace(0,n-1);
+ pairs.sort(function(x,y){return x[0]-y[0];});
+ var partner=new Array(n).fill(-1);
+ pairs.forEach(function(p){partner[p[0]]=p[1];partner[p[1]]=p[0];});
+ var dot="";
+ for(i=0;i<n;i++)dot+=partner[i]<0?".":(partner[i]>i?"(":")");
+ var energy=n?dp[0][n-1]:0;
+ /* stacking bonus: adjacent nested pairs (i,j),(i+1,j-1) */
+ var stacks=0;
+ pairs.forEach(function(p){if(partner[p[0]+1]===p[1]-1)stacks++;});
+ var stackBonus=(opts.stacking===false)?0:-0.8*stacks;
+ var gc=0;for(i=0;i<n;i++)if(s[i]==="G"||s[i]==="C")gc++;
+ return{seq:s,n:n,pairs:pairs,partner:partner,dotBracket:dot,
+  energy:energy,stacks:stacks,stackBonus:stackBonus,
+  totalEnergy:energy+stackBonus,dp:dp,gcContent:n?gc/n:0};
+}
+var state={result:null};
+function ctxOf(id){try{var c=document.getElementById(id);return c&&c.getContext?c.getContext("2d"):null;}catch(e){return null;}}
+function pairColor(t){return t==="GC"?"#57d9a3":t==="AU"?"#6cb8ff":"#ffb454";}
+function drawArc(r){
+ var c=document.getElementById("arc"),x=ctxOf("arc");if(!c||!x)return;
+ var W=c.width,H=c.height;x.clearRect(0,0,W,H);
+ if(!r.n)return;
+ var pad=34,y=H-56,step=(W-2*pad)/Math.max(1,r.n-1||1);
+ var xs=[];for(var i=0;i<r.n;i++)xs.push(r.n===1?W/2:pad+i*step);
+ x.strokeStyle="#2a3560";x.lineWidth=2;x.beginPath();x.moveTo(pad-8,y);x.lineTo(W-pad+8,y);x.stroke();
+ r.pairs.forEach(function(p){
+  var x1=xs[p[0]],x2=xs[p[1]],rad=(x2-x1)/2;
+  x.strokeStyle=pairColor(pairType(r.seq[p[0]],r.seq[p[1]]));
+  x.lineWidth=2.4;x.globalAlpha=.9;x.beginPath();
+  x.arc((x1+x2)/2,y,rad,Math.PI,0);x.stroke();x.globalAlpha=1;
+ });
+ x.textAlign="center";x.font="bold 15px ui-monospace,monospace";
+ for(i=0;i<r.n;i++){
+  x.fillStyle=r.partner[i]>=0?"#ffb454":"#9aa7cc";
+  x.beginPath();x.arc(xs[i],y,11,0,7);x.fillStyle="#0d1430";x.fill();
+  x.strokeStyle=r.partner[i]>=0?"#ffb454":"#2a3560";x.lineWidth=1.6;x.stroke();
+  x.fillStyle=r.partner[i]>=0?"#ffd9a0":"#9aa7cc";
+  if(r.n<=64)x.fillText(r.seq[i],xs[i],y+5);
+  if(r.n<=40&&(i%5===0||i===r.n-1)){x.fillStyle="#5f6f9e";x.font="11px system-ui";x.fillText(String(i+1),xs[i],y+30);x.font="bold 15px ui-monospace,monospace";}
+ }
+}
+function drawHeat(r){
+ var c=document.getElementById("heat"),x=ctxOf("heat");if(!c||!x)return;
+ var W=c.width,H=c.height;x.clearRect(0,0,W,H);
+ if(!r.n)return;
+ var pad=40,size=Math.min(W-2*pad,H-2*pad),cell=size/r.n;
+ var minE=0,i,j;
+ for(i=0;i<r.n;i++)for(j=0;j<r.n;j++)if(r.dp[i][j]<minE)minE=r.dp[i][j];
+ for(i=0;i<r.n;i++)for(j=i;j<r.n;j++){
+  var t=minE<0?r.dp[i][j]/minE:0; /* 0..1, 1 = most stable */
+  var red=Math.round(20+235*t),grn=Math.round(28+150*t),blu=Math.round(64+40*(1-t));
+  x.fillStyle="rgb("+red+","+grn+","+blu+")";
+  x.fillRect(pad+j*cell,pad+i*cell,Math.ceil(cell),Math.ceil(cell));
+ }
+ x.strokeStyle="#2a3560";x.strokeRect(pad,pad,size,size);
+ x.fillStyle="#9aa7cc";x.font="13px system-ui";x.textAlign="center";
+ x.fillText("j →",pad+size/2,pad+size+24);
+ x.save();x.translate(16,pad+size/2);x.rotate(-Math.PI/2);x.fillText("i →",0,0);x.restore();
+ x.fillStyle="#ffd9a0";x.fillText("DP[0]["+(r.n-1)+"] = "+r.energy.toFixed(1),pad+size/2,26);
+}
+function readOpts(){
+ return{minLoop:+document.getElementById("minLoop").value,
+  eGC:+document.getElementById("eGC").value,eAU:+document.getElementById("eAU").value,
+  eGU:+document.getElementById("eGU").value,
+  allowGU:document.getElementById("allowGU").checked,
+  stacking:document.getElementById("stacking").checked};
+}
+function run(){
+ var raw=document.getElementById("seq").value;
+ var seq=normalize(raw).slice(0,120);
+ var err=document.getElementById("err");
+ if(!seq){err.textContent="請輸入至少 1 個 A/U/G/C 鹼基。";return;}
+ err.textContent=normalize(raw).length>120?"已截斷至 120 nt（DP 為 O(n³)）。":"";
+ var r=fold(seq,readOpts());state.result=r;
+ document.getElementById("stEnergy").textContent=r.totalEnergy.toFixed(1);
+ document.getElementById("stPairs").textContent=r.pairs.length;
+ document.getElementById("stLen").textContent=r.n;
+ document.getElementById("stGC").textContent=Math.round(r.gcContent*100)+"%";
+ document.getElementById("seqView").innerHTML=r.seq.split("").map(function(ch,i){
+  return '<span class="'+(r.partner[i]>=0?"p":"u")+'">'+ch+"</span>";}).join("");
+ document.getElementById("dotBracket").textContent=r.dotBracket;
+ document.getElementById("pairList").textContent=r.pairs.length?
+  r.pairs.map(function(p){return (p[0]+1)+"–"+(p[1]+1)+" "+r.seq[p[0]]+r.seq[p[1]];}).join(" · "):"（無配對）";
+ drawArc(r);drawHeat(r);
+}
+function bind(){
+ var ids=["minLoop","eGC","eAU","eGU","allowGU","stacking"];
+ var labels={minLoop:"loopVal",eGC:"gcVal",eAU:"auVal",eGU:"guVal"};
+ ids.forEach(function(id){
+  document.getElementById(id).addEventListener("input",function(){
+   if(labels[id]){var v=+this.value;document.getElementById(labels[id]).textContent=id==="minLoop"?v:v.toFixed(1);}
+   run();
+  });
+ });
+ document.getElementById("preset").addEventListener("change",function(){
+  document.getElementById("seq").value=PRESETS[this.value];run();
+ });
+ document.getElementById("foldBtn").addEventListener("click",run);
+ document.getElementById("seq").addEventListener("input",run);
+ document.getElementById("shuffleBtn").addEventListener("click",function(){
+  document.getElementById("seq").value=randomSeq(40,Math.floor(Math.random()*1e9));run();
+ });
+ run();
+}
+window.__app={fold:fold,canPair:canPair,pairType:pairType,pairEnergy:pairEnergy,
+ normalize:normalize,randomSeq:randomSeq,presets:PRESETS,state:state,run:run};
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",bind);else bind();
+</script>
+</body>
+</html>
